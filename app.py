@@ -6,29 +6,49 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from transformers import AutoTokenizer, AutoModelForTokenClassification, pipeline
 import logging
+from typing import List, Optional, Any, Dict, Union
+from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
+from constant import (
+    MESSAGE_SUCCESS,
+    MESSAGE_ERROR,
+    MESSAGE_INVALID_REQUEST,
+)
+from contextlib import asynccontextmanager
+from dotenv import load_dotenv
+from models import (
+    PredictRequest,
+    PredictResultRequest,
+    EntityResult,
+    PredictData,
+    ErrorDetail,
+    SuccessResponse,
+    ValidationErrorResponse,
+    GenericErrorResponse,
+)
+import asyncio
 
-MODEL_ID = "tlabdev/ner-irish-roberta-base"
+# ---- GET ENV VARIABLES
+load_dotenv()
+MODEL_ID = os.getenv("MODEL_ID", "tlabdev/ner-irish-roberta-base")
+MODEL_DIR = os.getenv("MODEL_DIR", "./saved_model") 
+USE_DUMMY_PIPELINE = os.getenv("USE_DUMMY_PIPELINE", "false").lower() == "true"
 
-USE_DUMMY_PIPELINE = os.getenv("USE_DUMMY_PIPELINE", "0") == "1"
+TOKENIZER_MODEL_DIR = os.path.join(MODEL_DIR, "tokenizer")
+NER_MODEL_DIR = os.path.join(MODEL_DIR, "ner_model")
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("ner-inference-api")
+logger = logging.getLogger("uvicorn.error")
 
-# Simple data models
-class PredictRequest(BaseModel):
-    text: str
+# Logging environment variables at startup
+logger.info(f"MODEL_ID: {MODEL_ID}")
+logger.info(f"MODEL_DIR: {MODEL_DIR}")
+logger.info(f"USE_DUMMY_PIPELINE: {USE_DUMMY_PIPELINE}")
 
-class PredictResultRequest(BaseModel):
-    entities: list
-    count: int
-
-app = FastAPI()
-
-# Model/pipe state placeholder
+# ---- FASTAPI APP INITIALIZATION
 ner_pipe = None
 
-@app.on_event("startup")
 def load_pipeline():
     global ner_pipe
     if USE_DUMMY_PIPELINE:
@@ -47,9 +67,26 @@ def load_pipeline():
         ner_pipe = dummy
         logger.info("Dummy pipeline loaded.")
     else:
-        logger.info(f"Loading model: {MODEL_ID}")
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-        model = AutoModelForTokenClassification.from_pretrained(MODEL_ID)
+
+        # Ensure model directory exists
+        logger.info(f"Preparing model directory: {MODEL_DIR}")
+        os.makedirs(MODEL_DIR, exist_ok=True)
+
+        # Download model if not present
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR, local_files_only=True)
+            model = AutoModelForTokenClassification.from_pretrained(MODEL_DIR, local_files_only=True)
+            logger.info("Loaded model from local directory.")
+        except Exception:
+            logger.info("Model not found locally. Downloading from hub ...")
+            tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+            model = AutoModelForTokenClassification.from_pretrained(MODEL_ID)
+
+            # Save locally, to be used next time
+            tokenizer.save_pretrained(TOKENIZER_MODEL_DIR)
+            model.save_pretrained(NER_MODEL_DIR)
+            logger.info("Model downloaded and saved locally.")
+
         ner_pipe = pipeline(
             "token-classification",
             model=model,
@@ -58,33 +95,66 @@ def load_pipeline():
         )
         logger.info("Model loaded successfully.")
 
-@app.get("/")
-def root():
-    return "oke"
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    load_pipeline()
+    yield
 
-@app.get("/health")
+app = FastAPI(lifespan=lifespan)
+
+
+# ---- API ENDPPOINTS
+@app.get("/", response_model=SuccessResponse)
+def root():
+    return SuccessResponse(code=200, message=MESSAGE_SUCCESS, data={})
+
+@app.get("/health", response_model=SuccessResponse)
 def health():
     global ner_pipe
     loaded = ner_pipe is not None
-    return {"model_loaded": loaded}
+    return SuccessResponse(
+        code=200,
+        message=MESSAGE_SUCCESS,
+        data={"model_loaded": loaded}
+    )
 
-@app.post("/predict", response_model=PredictResultRequest)
-def predict(request: PredictRequest):
-    # Simple input validation
+@app.post(
+    "/predict",
+    responses={
+        200: {"model": SuccessResponse},
+        422: {"model": ValidationErrorResponse},
+        400: {"model": GenericErrorResponse},
+        500: {"model": GenericErrorResponse},
+    }
+)
+async def predict(request: PredictRequest):
+    # Input validation as business logic (not Pydantic validation error)
     if not isinstance(request.text, str) or not request.text.strip():
-        return {"entities": [], "count": 0}
+        return ValidationErrorResponse(
+            code=400,
+            message=MESSAGE_INVALID_REQUEST,
+            errors=[ErrorDetail(field="text", message="Input text must be a non-empty string")]
+        )
     try:
         raw_entities = ner_pipe(request.text)
-    except Exception:
-        return {"entities": [], "count": 0}
-    entities = []
-    for item in raw_entities:
-        entities.append({
-            "label": (item.get("entity_group") or item.get("entity") or "UNKNOWN"),
-            "text": (item.get("word") or item.get("token") or ""),
-            "score": float(item.get("score") or 0),
-            "start": int(item.get("start") or 0),
-            "end": int(item.get("end") or 0),
-        })
-    return {"entities": entities, "count": len(entities)}
-
+    except Exception as ex:
+        return GenericErrorResponse(
+            code=500,
+            message=MESSAGE_ERROR,
+            error=str(ex),
+        )
+    entities = [
+        EntityResult(
+            label=(item.get("entity_group") or item.get("entity") or "UNKNOWN"),
+            text=(item.get("word") or item.get("token") or ""),
+            score=float(item.get("score") or 0),
+            start=int(item.get("start") or 0),
+            end=int(item.get("end") or 0)
+        )
+        for item in raw_entities
+    ]
+    return SuccessResponse(
+        code=200,
+        message=MESSAGE_SUCCESS,
+        data=PredictData(entities=entities, count=len(entities))
+    )
