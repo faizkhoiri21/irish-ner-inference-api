@@ -80,9 +80,9 @@ def load_pipeline():
 
         # Download model if not present
         try:
-            tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR, local_files_only=True)
+            tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_MODEL_DIR, local_files_only=True)
             model = ORTModelForTokenClassification.from_pretrained(
-                MODEL_DIR,
+                NER_MODEL_DIR,
                 local_files_only=True,
                 provider="CUDAExecutionProvider")
             logger.info("Loaded model from local directory.")
