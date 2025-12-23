@@ -5,6 +5,7 @@ import pandas as pd
 from fastapi import FastAPI
 from pydantic import BaseModel
 from transformers import AutoTokenizer, AutoModelForTokenClassification, pipeline
+from optimum.onnxruntime import ORTModelForTokenClassification
 import logging
 from typing import List, Optional, Any, Dict, Union
 from fastapi.responses import JSONResponse
@@ -80,12 +81,17 @@ def load_pipeline():
         # Download model if not present
         try:
             tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR, local_files_only=True)
-            model = AutoModelForTokenClassification.from_pretrained(MODEL_DIR, local_files_only=True)
+            model = ORTModelForTokenClassification.from_pretrained(
+                MODEL_DIR,
+                local_files_only=True,
+                provider="CUDAExecutionProvider")
             logger.info("Loaded model from local directory.")
         except Exception:
             logger.info("Model not found locally. Downloading from hub ...")
             tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-            model = AutoModelForTokenClassification.from_pretrained(MODEL_ID)
+            model = ORTModelForTokenClassification.from_pretrained(
+                MODEL_ID,
+                provider="CUDAExecutionProvider")
 
             # Save locally, to be used next time
             tokenizer.save_pretrained(TOKENIZER_MODEL_DIR)
