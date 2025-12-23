@@ -1,0 +1,84 @@
+variables:
+  #adjust this
+  COMPOSE_PATH: /home/akmal/model-inference-api
+  DOCKERFILE: Dockerfile
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      variables:
+        #local variables, adjust these
+        ENV_FILE: $ENV_DEV
+        ENV_PATH: $COMPOSE_PATH/.env
+        COMPOSE_FILE: docker-compose.yml
+        COMPOSE_SERVICE: api
+        ENV_NAME: development
+        DEPLOY_URL: https://intern-inference-iris.tlabdemo.com
+        SSH_USER: $USER_DEV
+        SSH_SERVER: $SERVER_DEV
+        SSH_KEY: $KEY_DEV
+        
+        #ci/cd catalog env variables, don't change these
+        PROD_REF: develop #to publish docker image and trigger docker-publish job
+        DOCKER_PROD_PUBLISH_STRATEGY: auto #auto publish docker image
+
+    - when: never
+
+deploy:
+  stage: publish
+  needs: ["docker-publish"]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+  extends: .ssh_template
+  script:
+    - echo "Deploying $CI_PROJECT_NAME ($CI_COMMIT_REF_NAME) to $SSH_SERVER..."
+    - scp -i $SSH_KEY $ENV_FILE $SSH_USER@$SSH_SERVER:"$ENV_PATH"
+    - |
+      ssh -i $SSH_KEY $SSH_USER@$SSH_SERVER "
+        set -e
+        
+        echo 'Logging into GitLab Registry...'
+        echo \"$CI_JOB_TOKEN\" | docker login -u $CI_REGISTRY_USER $CI_REGISTRY --password-stdin
+        docker pull $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_NAME
+
+        echo 'Restarting service...'
+        cd $COMPOSE_PATH
+        docker compose -f $COMPOSE_FILE pull $COMPOSE_SERVICE
+        docker compose -f $COMPOSE_FILE up -d $COMPOSE_SERVICE --force-recreate
+      "
+  environment:
+    name: $ENV_NAME
+    url: $DEPLOY_URL
+  retry: 1
+
+##################################### DEFAULT CONFIGURATION #####################################
+
+default:
+  tags:
+    - dind
+
+.ssh_template:
+  image: alpine:3.21
+  before_script:
+    - apk update && apk add --no-cache openssh-client
+    - chmod 400 $SSH_KEY
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - ssh-keyscan -H $SSH_SERVER >> ~/.ssh/known_hosts
+    - chmod 644 ~/.ssh/known_hosts
+
+include:
+  - component: $CI_SERVER_FQDN/to-be-continuous/docker/gitlab-ci-docker@8.0.6
+    inputs:
+      hadolint-disabled: true
+      build-args: --build-arg BUILDKIT_INLINE_CACHE=1
+      build-tool: dind
+      context-path: .
+      file: $DOCKERFILE
+      healthcheck-disabled: true
+      sbom-disabled: true #change sbom generation to trivy
+      # trivy-image: docker.io/aquasec/trivy:0.67.2
+      trivy-disabled: true
+
+docker-publish: #immediately run after docker build job
+  needs:
+    - job: docker-dind-build
