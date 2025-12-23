@@ -27,6 +27,8 @@ from models import (
     GenericErrorResponse,
 )
 import asyncio
+from inference import infer_auto_df
+from postprocessors import postprocess_global_df
 
 # ---- GET ENV VARIABLES
 load_dotenv()
@@ -48,9 +50,12 @@ logger.info(f"USE_DUMMY_PIPELINE: {USE_DUMMY_PIPELINE}")
 
 # ---- FASTAPI APP INITIALIZATION
 ner_pipe = None
+tokenizer = None
+token_threshold = 510  # Max tokens for model input
 
 def load_pipeline():
     global ner_pipe
+    global tokenizer
     if USE_DUMMY_PIPELINE:
         logger.info("Using dummy pipeline for NER.")
         def dummy(text):
@@ -66,8 +71,8 @@ def load_pipeline():
             }]
         ner_pipe = dummy
         logger.info("Dummy pipeline loaded.")
-    else:
 
+    else:
         # Ensure model directory exists
         logger.info(f"Preparing model directory: {MODEL_DIR}")
         os.makedirs(MODEL_DIR, exist_ok=True)
@@ -106,7 +111,7 @@ app = FastAPI(lifespan=lifespan)
 # ---- API ENDPPOINTS
 @app.get("/", response_model=SuccessResponse)
 def root():
-    return SuccessResponse(code=200, message=MESSAGE_SUCCESS, data={})
+    return SuccessResponse(code=200, message=MESSAGE_SUCCESS, data=None)
 
 @app.get("/health", response_model=SuccessResponse)
 def health():
@@ -136,22 +141,38 @@ async def predict(request: PredictRequest):
             errors=[ErrorDetail(field="text", message="Input text must be a non-empty string")]
         )
     try:
-        raw_entities = ner_pipe(request.text)
+        # Run Inference
+        RAW_COLS = ["start", "end", "label", "score", "text"]
+        df_raw, meta = infer_auto_df(
+            text=request.text,
+            pipe=ner_pipe,
+            tokenizer=tokenizer,
+            token_threshold=token_threshold,
+        )
+
+        # Post-process results
+        missing = set(RAW_COLS) - set(df_raw.columns)
+        if missing:
+            raise ValueError(f"df_raw missing columns: {sorted(list(missing))}. got={list(df_raw.columns)}")
+
+        df_final = postprocess_global_df(request.text, df_raw)
+
     except Exception as ex:
         return GenericErrorResponse(
             code=500,
             message=MESSAGE_ERROR,
             error=str(ex),
         )
+    # Map pandas df_final to EntityResult
     entities = [
         EntityResult(
-            label=(item.get("entity_group") or item.get("entity") or "UNKNOWN"),
-            text=(item.get("word") or item.get("token") or ""),
-            score=float(item.get("score") or 0),
-            start=int(item.get("start") or 0),
-            end=int(item.get("end") or 0)
+            label=row["label"],
+            text=row["text"],
+            score=float(row["score"]),
+            start=int(row["start"]),
+            end=int(row["end"])
         )
-        for item in raw_entities
+        for _, row in df_final.iterrows()
     ]
     return SuccessResponse(
         code=200,
