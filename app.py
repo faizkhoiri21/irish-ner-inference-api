@@ -1,15 +1,9 @@
 """FastAPI service exposing an Irish NER inference endpoint."""
 
 import os
-import pandas as pd
 from fastapi import FastAPI
-from pydantic import BaseModel
 from transformers import AutoTokenizer, AutoModelForTokenClassification, pipeline
-from optimum.onnxruntime import ORTModelForTokenClassification
 import logging
-from typing import List, Optional, Any, Dict, Union
-from fastapi.responses import JSONResponse
-from fastapi.encoders import jsonable_encoder
 from constant import (
     MESSAGE_SUCCESS,
     MESSAGE_ERROR,
@@ -19,7 +13,6 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from models import (
     PredictRequest,
-    PredictResultRequest,
     EntityResult,
     PredictData,
     ErrorDetail,
@@ -27,18 +20,15 @@ from models import (
     ValidationErrorResponse,
     GenericErrorResponse,
 )
-import asyncio
 from inference import infer_auto_df
 from postprocessors import postprocess_global_df
 
 # ---- GET ENV VARIABLES
 load_dotenv()
 MODEL_ID = os.getenv("MODEL_ID", "tlabdev/ner-irish-roberta-base")
-MODEL_DIR = os.getenv("MODEL_DIR", "./saved_model") 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_DIR = os.getenv("MODEL_DIR", os.path.join(BASE_DIR, "saved_model")) 
 USE_DUMMY_PIPELINE = os.getenv("USE_DUMMY_PIPELINE", "false").lower() == "true"
-
-TOKENIZER_MODEL_DIR = os.path.join(MODEL_DIR, "tokenizer")
-NER_MODEL_DIR = os.path.join(MODEL_DIR, "ner_model")
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -80,22 +70,19 @@ def load_pipeline():
 
         # Download model if not present
         try:
-            tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_MODEL_DIR, local_files_only=True)
-            model = ORTModelForTokenClassification.from_pretrained(
-                NER_MODEL_DIR,
-                local_files_only=True,
-                provider="CUDAExecutionProvider")
+            tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR, local_files_only=True)
+            model = AutoModelForTokenClassification.from_pretrained(
+                MODEL_DIR,
+                local_files_only=True)
             logger.info("Loaded model from local directory.")
         except Exception:
             logger.info("Model not found locally. Downloading from hub ...")
             tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-            model = ORTModelForTokenClassification.from_pretrained(
-                MODEL_ID,
-                provider="CUDAExecutionProvider")
+            model = AutoModelForTokenClassification.from_pretrained(MODEL_ID)
 
             # Save locally, to be used next time
-            tokenizer.save_pretrained(TOKENIZER_MODEL_DIR)
-            model.save_pretrained(NER_MODEL_DIR)
+            tokenizer.save_pretrained(MODEL_DIR)
+            model.save_pretrained(MODEL_DIR)
             logger.info("Model downloaded and saved locally.")
 
         ner_pipe = pipeline(

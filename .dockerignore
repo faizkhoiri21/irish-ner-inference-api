@@ -1,0 +1,6 @@
+venv/
+_pycache_/
+.git/
+.env
+saved_model/
+*.pyc
