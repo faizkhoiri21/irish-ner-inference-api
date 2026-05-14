@@ -25,7 +25,7 @@ from postprocessors import postprocess_global_df
 
 # ---- GET ENV VARIABLES
 load_dotenv()
-MODEL_ID = os.getenv("MODEL_ID", "tlabdev/ner-irish-roberta-base")
+MODEL_ID = os.getenv("MODEL_ID", "khoirif/xlm-roberta-base-indonesian-ner")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.getenv("MODEL_DIR", os.path.join(BASE_DIR, "saved_model")) 
 USE_DUMMY_PIPELINE = os.getenv("USE_DUMMY_PIPELINE", "false").lower() == "true"

@@ -1,6 +1,6 @@
 # Irish NER Inference API
 
-A FastAPI-based microservice for Named Entity Recognition (NER) using the [tlabdev/ner-irish-roberta-base](https://huggingface.co/tlabdev/ner-irish-roberta-base) model from Hugging Face. The service provides endpoints for health checks and NER predictions, with robust input validation, structured responses, and modular code organization.
+A FastAPI-based microservice for Named Entity Recognition (NER) using the [khoirif/xlm-roberta-base-indonesian-ner](https://huggingface.co/khoirif/xlm-roberta-base-indonesian-ner) model from Hugging Face. The service provides endpoints for health checks and NER predictions, with robust input validation, structured responses, and modular code organization.
 
 ## Stack
 
@@ -14,9 +14,9 @@ A FastAPI-based microservice for Named Entity Recognition (NER) using the [tlabd
 
 ## Model
 
-- **Model:** `tlabdev/ner-irish-roberta-base`
+- **Model:** `khoirif/xlm-roberta-base-indonesian-ner`
 - **Task:** Named Entity Recognition (NER) for Irish language text
-- **Source:** [Hugging Face Model Card](https://huggingface.co/tlabdev/ner-irish-roberta-base)
+- **Source:** [Hugging Face Model Card](https://huggingface.co/khoirif/xlm-roberta-base-indonesian-ner)
 
 ## Project Structure
 
@@ -27,6 +27,7 @@ A FastAPI-based microservice for Named Entity Recognition (NER) using the [tlabd
 | `inference.py` | Provides chunking and inference helpers to efficiently run NER on long texts. |
 | `postprocessors.py` | Cleans and deduplicates model outputs, ensuring high-quality NER results for downstream use. |
 | `models.py` | Pydantic models for request/response schemas. |
+| `locustfile.py` | Load testing configuration using Locust to benchmark API performance, concurrency handling, latency, and throughput under simulated user traffic. |
 | `requirements.txt` | Python dependencies (CPU or GPU, Hugging Face, FastAPI, etc.). |
 | `Dockerfile`, `Dockerfile.Gpu` | Docker build files for CPU and GPU environments. |
 | `docker-compose.yml`, `docker-compose.gpu.yml` | Docker Compose files for orchestrating the service (CPU/GPU). |
@@ -46,7 +47,7 @@ uv pip install -r requirements.txt
 
 **Locally:**
 ```bash
-python -m uvicorn app:app --host 0.0.0.0 --port 8011
+python -m uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 **With Docker Compose (CPU):**
@@ -58,12 +59,12 @@ docker compose up --build --no-cache
 
 Health check:
 ```bash
-curl -s http://localhost:8011/health
+curl -s http://localhost:8000/health
 ```
 
 Prediction:
 ```bash
-curl -s -X POST http://localhost:8011/predict \
+curl -s -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
   -d '{"text": "Gubernur Jawa Barat meresmikan proyek senilai Rp 10 miliar."}'
 ```
@@ -73,7 +74,7 @@ curl -s -X POST http://localhost:8011/predict \
 | Name | Default | Description |
 | ---- | ------- | ----------- |
 | `USE_DUMMY_PIPELINE` | `0` | When set to `1`, loads a lightweight stub pipeline instead of the Hugging Face model (for fast tests or offline development). |
-| `MODEL_ID` | `tlabdev/ner-irish-roberta-base` | Hugging Face model ID to use for NER. |
+| `MODEL_ID` | `khoirif/xlm-roberta-base-indonesian-ner` | Hugging Face model ID to use for NER. |
 | `MODEL_DIR` | `saved_model` | Local directory to cache/download the model. |
 
 ## Response Schema
